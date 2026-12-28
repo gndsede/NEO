@@ -43,11 +43,10 @@ const createSchema = z.object({
   /// futuras), independente da permissão obras.manage.
   allObrasAccess: z.coerce.boolean().optional(),
   permissions: permissionsSchema,
-  /// Grupos do usuário — obrigatório: é pelo grupo que o usuário recebe a
-  /// base de permissões e a visibilidade de documentos.
-  groupIds: z
-    .array(z.string().min(1), { error: "Selecione ao menos um grupo para o usuário." })
-    .min(1, "Selecione ao menos um grupo para o usuário."),
+  /// Grupos do usuário — obrigatório para o perfil Usuário: é pelo grupo que
+  /// ele recebe a base de permissões e a visibilidade de documentos. O
+  /// Fornecedor não tem grupo (só acessa o Hub do Fornecedor).
+  groupIds: z.array(z.string().min(1)).optional(),
   active: z.coerce.boolean().optional(),
 });
 
@@ -59,10 +58,7 @@ const updateSchema = z.object({
   obraIds: z.array(z.string().min(1)).optional(),
   allObrasAccess: z.coerce.boolean().optional(),
   permissions: permissionsSchema,
-  groupIds: z
-    .array(z.string().min(1))
-    .min(1, "Selecione ao menos um grupo para o usuário.")
-    .optional(),
+  groupIds: z.array(z.string().min(1)).optional(),
   active: z.coerce.boolean().optional(),
 });
 
@@ -215,11 +211,17 @@ router.post(
       if (!contractor) throw BadRequest("Fornecedor não encontrado.");
     }
 
-    if (data.profile === "COLLABORATOR" && !data.contractorId) {
-      throw BadRequest("Colaborador deve estar vinculado a uma empreiteira.");
+    const isSupplier = data.profile === "SUPPLIER";
+    if (isSupplier && !data.contractorId) {
+      throw BadRequest("Fornecedor deve estar vinculado a uma empresa.");
+    }
+    if (!isSupplier && !data.groupIds?.length) {
+      throw BadRequest("Selecione ao menos um grupo para o usuário.");
     }
 
-    const groupIds = await assertGroups(companyId(req), data.groupIds);
+    // Fornecedor não tem grupo, permissão nem obra própria: o escopo dele é
+    // derivado da empreiteira vinculada (lib/scope.ts).
+    const groupIds = isSupplier ? [] : await assertGroups(companyId(req), data.groupIds!);
 
     // Sem senha informada: fluxo padrão de convite por e-mail (o usuário
     // define a própria senha). Com senha: admin define o acesso na hora.
@@ -232,8 +234,8 @@ router.post(
       data.password ?? randomBytes(32).toString("hex"),
     );
 
-    const permissions = sanitizePermissions(data.permissions);
-    const allObrasAccess = data.allObrasAccess ?? false;
+    const permissions = isSupplier ? [] : sanitizePermissions(data.permissions);
+    const allObrasAccess = isSupplier ? false : (data.allObrasAccess ?? false);
 
     const created = await prisma.user.create({
       data: {
@@ -242,7 +244,7 @@ router.post(
         email,
         passwordHash,
         profile: data.profile,
-        contractorId: data.contractorId ?? null,
+        contractorId: isSupplier ? data.contractorId! : null,
         active: sendInvite ? false : (data.active ?? true),
         allObrasAccess,
         permissions: permissions as unknown as Prisma.InputJsonValue,
@@ -251,8 +253,9 @@ router.post(
       },
     });
 
-    const obraIds =
-      data.obraIds ??
+    const obraIds = isSupplier
+      ? []
+      : data.obraIds ??
       (
         await prisma.obra.findMany({
           where: { companyId: companyId(req), active: true },
@@ -323,23 +326,47 @@ router.patch(
       if (!contractor) throw BadRequest("Fornecedor não encontrado.");
     }
 
-    const nextGroupIds = data.groupIds
-      ? await assertGroups(companyId(req), data.groupIds, id)
-      : undefined;
-
     const nextProfile = data.profile ?? existing.profile;
-    const nextContractorId =
-      "contractorId" in data ? data.contractorId ?? null : existing.contractorId;
-    if (nextProfile === "COLLABORATOR" && !nextContractorId) {
-      throw BadRequest("Colaborador deve estar vinculado a uma empreiteira.");
+    const isSupplier = nextProfile === "SUPPLIER";
+    const nextContractorId = isSupplier
+      ? "contractorId" in data
+        ? data.contractorId ?? null
+        : existing.contractorId
+      : null;
+    if (isSupplier && !nextContractorId) {
+      throw BadRequest("Fornecedor deve estar vinculado a uma empresa.");
+    }
+    if (!isSupplier && data.groupIds !== undefined && data.groupIds.length === 0) {
+      throw BadRequest("Selecione ao menos um grupo para o usuário.");
+    }
+    // Voltar de Fornecedor para Usuário exige grupo: ele estava sem nenhum.
+    if (
+      !isSupplier &&
+      existing.profile === "SUPPLIER" &&
+      !data.groupIds?.length
+    ) {
+      throw BadRequest("Selecione ao menos um grupo para o usuário.");
     }
 
-    const nextPermissions =
-      data.permissions !== undefined
+    // Ao virar Fornecedor, o usuário perde grupos, permissões e obras
+    // liberadas — o único acesso passa a ser o Hub do Fornecedor.
+    const nextGroupIds = isSupplier
+      ? []
+      : data.groupIds
+        ? await assertGroups(companyId(req), data.groupIds, id)
+        : undefined;
+    const nextPermissions = isSupplier
+      ? []
+      : data.permissions !== undefined
         ? sanitizePermissions(data.permissions)
         : normalizePermissions(existing.permissions);
-    const nextAllObrasAccess =
-      data.allObrasAccess !== undefined ? data.allObrasAccess : existing.allObrasAccess;
+    const nextAllObrasAccess = isSupplier
+      ? false
+      : data.allObrasAccess !== undefined
+        ? data.allObrasAccess
+        : existing.allObrasAccess;
+    const nextObraIds = isSupplier ? [] : data.obraIds;
+    const permissionsWritten = isSupplier || data.permissions !== undefined;
 
     const updated = await prisma.user.update({
       where: { id },
@@ -347,9 +374,9 @@ router.patch(
         ...(data.name !== undefined ? { name: data.name } : {}),
         ...(data.profile !== undefined ? { profile: data.profile } : {}),
         ...(data.active !== undefined ? { active: data.active } : {}),
-        ...("contractorId" in data ? { contractorId: data.contractorId ?? null } : {}),
-        ...(data.allObrasAccess !== undefined ? { allObrasAccess: data.allObrasAccess } : {}),
-        ...(data.permissions !== undefined
+        contractorId: nextContractorId,
+        allObrasAccess: nextAllObrasAccess,
+        ...(permissionsWritten
           ? {
               permissions: nextPermissions as unknown as Prisma.InputJsonValue,
             }
@@ -360,11 +387,11 @@ router.patch(
       },
     });
 
-    if (data.obraIds) {
+    if (nextObraIds) {
       await syncUserObraAccess(
         updated.id,
         companyId(req),
-        data.obraIds,
+        nextObraIds,
         nextAllObrasAccess,
       );
     }
@@ -373,7 +400,7 @@ router.patch(
     }
 
     const permissionsChanged =
-      data.permissions !== undefined &&
+      permissionsWritten &&
       JSON.stringify(normalizePermissions(existing.permissions).sort()) !==
         JSON.stringify([...nextPermissions].sort());
 

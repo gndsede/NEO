@@ -18,7 +18,10 @@ import {
   type AuthScope,
 } from "../lib/scope.js";
 
-export interface AuthUser extends AuthScope {}
+/** Nome de domínio para o escopo que fica em `req.user`. Alias de tipo, e não
+ *  `interface ... extends {}`, que o eslint reporta como equivalente ao
+ *  supertipo — aqui nada faz merge em `AuthUser`, então o alias é idêntico. */
+export type AuthUser = AuthScope;
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -62,6 +65,17 @@ export function signUserToken(
   });
 }
 
+/**
+ * Rotas que o perfil Fornecedor pode chamar: a própria sessão/conta (/auth) e
+ * o Hub do Fornecedor. Todo o resto é negado aqui, antes de qualquer
+ * requireCapability — inclusive rotas que só exigem autenticação.
+ */
+const SUPPLIER_ALLOWED_BASES = ["/auth", "/supplier-hub"];
+
+function isSupplierAllowedRoute(req: Request): boolean {
+  return SUPPLIER_ALLOWED_BASES.some((base) => req.baseUrl.endsWith(base));
+}
+
 async function buildAuthUser(
   decoded: AccessTokenClaims,
   req: Request,
@@ -74,6 +88,8 @@ async function buildAuthUser(
       active: true,
       allObrasAccess: true,
       permissions: true,
+      profile: true,
+      contractorId: true,
       company: { select: { blocked: true, licenseExpiresAt: true } },
     },
   });
@@ -92,17 +108,31 @@ async function buildAuthUser(
 
   // Lidas do banco (não do JWT): individuais + grupos ativos. Assim revogar
   // uma permissão ou mudar o grupo vale já na próxima requisição.
+  // Perfil e empreiteira também vêm do banco: trocar um usuário para
+  // Fornecedor (ou de volta) vale já na próxima requisição, sem novo login.
   const permissions = await loadEffectivePermissions({
     userId: decoded.sub,
     companyId: decoded.companyId,
     ownPermissions: account.permissions,
+    profile: account.profile,
   });
   const obraIds = await loadObraIdsForUser({
     userId: decoded.sub,
     companyId: decoded.companyId,
     permissions,
     allObrasAccess: account.allObrasAccess,
+    profile: account.profile,
+    contractorId: account.contractorId,
   });
+
+  if (account.profile === "SUPPLIER") {
+    if (!isSupplierAllowedRoute(req)) {
+      throw Forbidden("Usuário fornecedor só tem acesso ao Hub do Fornecedor.");
+    }
+    if (!account.contractorId || obraIds.length === 0) {
+      throw Forbidden("Fornecedor sem empresa vinculada ou com obra inativa.");
+    }
+  }
 
   // Gestores de obra podem acessar o sistema mesmo sem obras ativas (ex.: cadastrar a primeira).
   if (
@@ -122,10 +152,10 @@ async function buildAuthUser(
   return {
     id: decoded.sub,
     companyId: decoded.companyId,
-    profile: decoded.profile ?? "USER",
+    profile: account.profile,
     email: decoded.email,
     permissions,
-    contractorId: decoded.contractorId ?? null,
+    contractorId: account.contractorId ?? null,
     obraIds,
     activeObraId,
     allObrasAccess: account.allObrasAccess,

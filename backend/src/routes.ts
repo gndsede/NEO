@@ -14,6 +14,7 @@ import { publicRoutes } from "./modules/public/public.routes.js";
 import { syncRoutes } from "./modules/sync/sync.routes.js";
 import { rdoRoutes } from "./modules/rdo/rdo.routes.js";
 import { saRoutes } from "./modules/super-admin/sa.routes.js";
+import { supplierHubRoutes } from "./modules/supplier-hub/supplier-hub.routes.js";
 
 export const apiRouter = Router();
 
@@ -35,4 +36,5 @@ apiRouter.use("/obras", obrasRoutes);
 apiRouter.use("/crachas", crachasRoutes);
 apiRouter.use("/sync", syncRoutes);
 apiRouter.use("/rdo", rdoRoutes);
+apiRouter.use("/supplier-hub", supplierHubRoutes);
 apiRouter.use("/super-admin", saRoutes);

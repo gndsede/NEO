@@ -17,10 +17,11 @@ datasource db {
 // Enums
 // ----------------------------------------------------------------------------
 
-/// Perfil base: usuário interno ou colaborador/representante de empreiteira.
+/// Perfil base: usuário interno ou fornecedor (representante de empreiteira).
+/// O fornecedor só acessa o Hub do Fornecedor, restrito à própria empresa.
 enum UserProfile {
   USER
-  COLLABORATOR
+  SUPPLIER
 }
 
 /// Situação de um colaborador no vínculo com a obra (WorkerAssignment).

@@ -1463,11 +1463,14 @@ export class WorkerService {
    * Os registros de acesso (audit trail de entrada/saída) são mantidos para fins
    * legais e de segurança do trabalho, mas o worker fica sem dados identificáveis.
    */
-  async anonymize(scope: AuthScope, id: string, requestedById: string) {
+  async anonymize(scope: AuthScope, id: string) {
     const companyId = scope.companyId;
 
+    // Escopo de obra, e não só de empresa: a operação é irreversível (apaga
+    // nome, CPF, RG, nascimento, contato e foto), então quem só alcança a obra
+    // A não pode apagar os dados de um colaborador da obra B.
     const worker = await prisma.worker.findFirst({
-      where: { id, companyId },
+      where: { id, ...workerScopeWhere(scope) },
       select: { id: true, anonymizedAt: true },
     });
     if (!worker) throw NotFound("Colaborador não encontrado");

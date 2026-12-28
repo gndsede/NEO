@@ -64,7 +64,11 @@ export async function loadEffectivePermissions(params: {
   userId: string;
   companyId: string;
   ownPermissions: unknown;
+  profile?: UserProfile;
 }): Promise<PermissionList> {
+  // Fornecedor não recebe permissão nenhuma do sistema interno: o único
+  // acesso dele é o Hub do Fornecedor (ver SUPPLIER_ALLOWED_BASES em auth).
+  if (params.profile === "SUPPLIER") return [];
   const memberships = await prisma.userGroupMember.findMany({
     where: { userId: params.userId, group: { companyId: params.companyId, active: true } },
     select: { group: { select: { permissions: true } } },
@@ -81,7 +85,24 @@ export async function loadObraIdsForUser(params: {
   companyId: string;
   permissions: PermissionList;
   allObrasAccess: boolean;
+  profile?: UserProfile;
+  contractorId?: string | null;
 }): Promise<string[]> {
+  // Fornecedor enxerga só a obra da própria empreiteira, independente do
+  // que estiver em UserObraAccess/allObrasAccess.
+  if (params.profile === "SUPPLIER") {
+    if (!params.contractorId) return [];
+    const contractor = await prisma.contractor.findFirst({
+      where: {
+        id: params.contractorId,
+        companyId: params.companyId,
+        obra: { active: true },
+      },
+      select: { obraId: true },
+    });
+    return contractor ? [contractor.obraId] : [];
+  }
+
   if (params.allObrasAccess) {
     const obras = await prisma.obra.findMany({
       where: { companyId: params.companyId, active: true },
@@ -123,7 +144,7 @@ export function obraWhere(scope: Pick<AuthScope, "obraIds" | "activeObraId">) {
 export function contractorWhere(
   scope: Pick<AuthScope, "profile" | "contractorId">,
 ) {
-  if (scope.profile === "COLLABORATOR" && scope.contractorId) {
+  if (scope.profile === "SUPPLIER" && scope.contractorId) {
     return { id: scope.contractorId };
   }
   return {};
@@ -177,7 +198,7 @@ export function workerScopeWhere(scope: AuthScope): Prisma.WorkerWhereInput {
     assignmentFilter.obraId = { in: scope.obraIds };
   }
 
-  if (scope.profile === "COLLABORATOR" && scope.contractorId) {
+  if (scope.profile === "SUPPLIER" && scope.contractorId) {
     assignmentFilter.contractorId = scope.contractorId;
   }
 
@@ -204,7 +225,7 @@ export function assignmentScopeWhere(
     where.obraId = { in: scope.obraIds };
   }
 
-  if (scope.profile === "COLLABORATOR" && scope.contractorId) {
+  if (scope.profile === "SUPPLIER" && scope.contractorId) {
     where.contractorId = scope.contractorId;
   }
 

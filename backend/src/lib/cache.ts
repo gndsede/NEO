@@ -51,6 +51,13 @@ export class TtlCache {
     return value;
   }
 
+  /** Descarta todas as chaves com o prefixo (ex.: após mudança de status). */
+  deletePrefix(prefix: string): void {
+    for (const key of this.store.keys()) {
+      if (key.startsWith(prefix)) this.store.delete(key);
+    }
+  }
+
   getStats() {
     return {
       ...this.stats,

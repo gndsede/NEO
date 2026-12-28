@@ -1,0 +1,79 @@
+name: CI
+
+# Portão de qualidade do backend. O frontend e o app da catraca são submódulos
+# em repositórios privados próprios: como este repositório é público, o
+# GITHUB_TOKEN padrão não consegue clonar os dois, então cada um roda o seu
+# próprio CI (ver .github/workflows/ci.yml dentro do repositório do frontend).
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Um push novo no mesmo branch cancela a execução anterior.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: backend (lint · tipos · testes)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    defaults:
+      run:
+        working-directory: backend
+
+    # Os testes rodam contra um Postgres de verdade (não há mock de Prisma na
+    # suíte: cada teste limpa as próprias linhas). Ver backend/tests/README.md.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: neo_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/neo_ci?schema=public
+      # Valores descartáveis, válidos só dentro deste job: o schema de env
+      # exige 32+ caracteres em ambos. Não são segredos e não devem virar um.
+      JWT_SECRET: ci-somente-jwt-sem-valor-em-producao-0000
+      BADGE_HASH_SECRET: ci-somente-badge-sem-valor-em-producao-00
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Gerar Prisma Client
+        run: npx prisma generate
+
+      - name: Aplicar migrações
+        run: npx prisma migrate deploy
+
+      - name: Lint
+        run: npm run lint
+
+      # `build` é `tsc -p tsconfig.json`: valida tipos e prova que compila.
+      - name: Tipos e build
+        run: npm run build
+
+      - name: Testes
+        run: npm test

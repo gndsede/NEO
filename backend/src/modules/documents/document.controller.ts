@@ -10,7 +10,9 @@ import { Unauthorized } from "../../lib/errors.js";
 
 function ctxFrom(req: Request) {
   if (!req.user) throw Unauthorized();
-  return { companyId: req.user.companyId, reviewerId: req.user.id };
+  // O escopo inteiro vai junto: aprovar e rejeitar precisam do filtro de obra,
+  // não só da empresa (ver scopedDocumentWhere no service).
+  return { reviewerId: req.user.id, scope: req.user };
 }
 
 export const documentController = {

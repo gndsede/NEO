@@ -266,11 +266,9 @@ export const workerController = {
         'Envie { "confirm": true } no body para confirmar a anonimização irreversível.',
       );
     }
-    const result = await workerService.anonymize(
-      scope,
-      String(req.params.id),
-      req.user!.id,
-    );
+    // Quem pediu fica registrado no recordAudit logo abaixo, com o ator vindo
+    // de auditContext(req) — o service não precisa do id.
+    const result = await workerService.anonymize(scope, String(req.params.id));
     // LGPD Art. 37 — o exercício do direito de apagamento fica registrado
     // na trilha de auditoria (sem PII: apenas o id da entidade).
     await recordAudit({

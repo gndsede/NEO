@@ -6,7 +6,7 @@ import {
   rejectRdoSchema,
   updateRdoSchema,
 } from "./rdo.schema.js";
-import { scopeFromRequest } from "../../lib/scope.js";
+import { obraWhere, scopeFromRequest } from "../../lib/scope.js";
 import { generateRdoPdf } from "./rdo.pdf.js";
 import { prisma } from "../../lib/prisma.js";
 import { z } from "zod";
@@ -67,7 +67,13 @@ export const rdoController = {
       })
       .parse(req.query);
 
-    const where: Record<string, unknown> = { companyId: scope.companyId };
+    // O filtro de obra vale para os dois ramos abaixo: sem ele, `?ids=` entrega
+    // o PDF de um RDO de outra obra a quem souber o id, e o filtro por período
+    // mistura obras fora do escopo no mesmo documento (auditoria P1-2).
+    const where: Record<string, unknown> = {
+      companyId: scope.companyId,
+      ...obraWhere(scope),
+    };
 
     if (ids) {
       where["id"] = { in: ids.split(",").map((s) => s.trim()).filter(Boolean) };

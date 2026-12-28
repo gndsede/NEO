@@ -35,7 +35,7 @@ export type PermissionKey = (typeof PERMISSION_CATALOG)[number]["key"];
 
 export const ALL_PERMISSION_KEYS = PERMISSION_CATALOG.map((p) => p.key);
 
-export type UserProfile = "USER" | "COLLABORATOR";
+export type UserProfile = "USER" | "SUPPLIER";
 
 /** Lista de chaves de permissão concedidas ao usuário. */
 export type PermissionList = PermissionKey[];

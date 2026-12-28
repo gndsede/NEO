@@ -252,12 +252,15 @@ router.post(
       userId: user.id,
       companyId: user.companyId,
       ownPermissions: user.permissions,
+      profile: user.profile,
     });
     const obraIds = await loadObraIdsForUser({
       userId: user.id,
       companyId: user.companyId,
       permissions,
       allObrasAccess: user.allObrasAccess,
+      profile: user.profile,
+      contractorId: user.contractorId,
     });
 
     const obras = await prisma.obra.findMany({
@@ -602,10 +605,16 @@ router.post(
 
     ensureCompanyActive(user.company);
 
+    // O app da catraca é do sistema interno; fornecedor usa só o Hub (web).
+    if (user.profile === "SUPPLIER") {
+      throw Forbidden("Usuário fornecedor não tem acesso ao app da catraca.");
+    }
+
     const permissions = await loadEffectivePermissions({
       userId: user.id,
       companyId: user.companyId,
       ownPermissions: user.permissions,
+      profile: user.profile,
     });
 
     if (!hasAnyCapability({ permissions }, ["catraca.manage", "catraca.view"])) {
@@ -689,6 +698,8 @@ router.post(
       companyId: user.companyId,
       permissions,
       allObrasAccess: user.allObrasAccess,
+      profile: user.profile,
+      contractorId: user.contractorId,
     });
 
     const obras = await prisma.obra.findMany({

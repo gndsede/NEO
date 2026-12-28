@@ -660,11 +660,11 @@ router.get(
     if (q.from) occurredAt.gte = q.from;
     if (q.to) occurredAt.lte = q.to;
 
-    // Scope to the user's obra(s) and contractor (for COLLABORATOR role)
+    // Scope to the user's obra(s) and contractor (for SUPPLIER role)
     const assignmentScope: Record<string, unknown> = {};
     if (scope.activeObraId) assignmentScope.obraId = scope.activeObraId;
     else if (scope.obraIds.length > 0) assignmentScope.obraId = { in: scope.obraIds };
-    if (scope.profile === "COLLABORATOR" && scope.contractorId) {
+    if (scope.profile === "SUPPLIER" && scope.contractorId) {
       assignmentScope.contractorId = scope.contractorId;
     }
     const workerScopeFilter = Object.keys(assignmentScope).length > 0

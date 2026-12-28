@@ -18,6 +18,8 @@ import {
   recomputeWorkerRequirements,
 } from "../requirements/requirement-status.js";
 import { autoAdvanceWorkerAssignments } from "../requirements/lifecycle.js";
+import { cache } from "../../lib/cache.js";
+import { complianceCachePrefix } from "../reports/report.cache.js";
 import {
   sendRejectionNotice,
   type RejectionNoticeInput,
@@ -97,13 +99,38 @@ interface UploadedFile {
 interface ReviewContext {
   /** Usuário que está avaliando (auditoria). */
   reviewerId: string;
-  companyId: string;
+  /** Escopo completo de quem avalia — empresa, obras e tipos permitidos. */
+  scope: AuthScope;
+}
+
+/**
+ * Recorte dos documentos que um escopo alcança: empresa, obra (pelo worker ou
+ * pela empreiteira dono do documento) e tipos permitidos. Documento avulso da
+ * empresa — sem worker e sem contractor — não pertence a obra nenhuma.
+ *
+ * Esta regra é usada tanto na leitura quanto na aprovação/rejeição. Ela existia
+ * duplicada: só o caminho de leitura filtrava por obra, e aprovar/rejeitar
+ * checava apenas `companyId` — quem conhecesse o id aprovava documento de outra
+ * obra (auditoria P1-1). Mantê-la em uma função só impede a divergência voltar.
+ */
+function scopedDocumentWhere(scope: AuthScope): Prisma.DocumentWhereInput {
+  return {
+    companyId: scope.companyId,
+    OR: [
+      { worker: workerScopeWhere(scope) },
+      { contractor: contractorScopeWhere(scope) },
+      { AND: [{ workerId: null }, { contractorId: null }] },
+    ],
+    ...(scope.allowedDocumentTypes
+      ? { type: { in: scope.allowedDocumentTypes } }
+      : {}),
+  };
 }
 
 export class DocumentService {
-  private async getOwnedDocument(companyId: string, id: string) {
+  private async getOwnedDocument(scope: AuthScope, id: string) {
     const doc = await prisma.document.findFirst({
-      where: { id, companyId },
+      where: { id, ...scopedDocumentWhere(scope) },
     });
     if (!doc) throw NotFound("Documento não encontrado");
     return doc;
@@ -216,18 +243,7 @@ export class DocumentService {
 
   async getById(scope: AuthScope, id: string) {
     const doc = await prisma.document.findFirst({
-      where: {
-        id,
-        companyId: scope.companyId,
-        OR: [
-          { worker: workerScopeWhere(scope) },
-          { contractor: contractorScopeWhere(scope) },
-          { AND: [{ workerId: null }, { contractorId: null }] },
-        ],
-        ...(scope.allowedDocumentTypes
-          ? { type: { in: scope.allowedDocumentTypes } }
-          : {}),
-      },
+      where: { id, ...scopedDocumentWhere(scope) },
       include: {
         reviewedBy: { select: { id: true, name: true, email: true } },
         uploadedBy: { select: { id: true, name: true, email: true } },
@@ -248,7 +264,7 @@ export class DocumentService {
     ctx: ReviewContext,
     opts?: { expiresAt?: Date },
   ) {
-    const doc = await this.getOwnedDocument(ctx.companyId, documentId);
+    const doc = await this.getOwnedDocument(ctx.scope, documentId);
     if (doc.status === DocumentStatus.APROVADO) {
       throw BadRequest("Documento já está aprovado");
     }
@@ -302,11 +318,12 @@ export class DocumentService {
       await autoAdvanceWorkerAssignments(updated.workerId);
     }
 
+    cache.deletePrefix(complianceCachePrefix(ctx.scope.companyId));
     return updated;
   }
 
   async reject(documentId: string, ctx: ReviewContext, reason: string) {
-    const doc = await this.getOwnedDocument(ctx.companyId, documentId);
+    const doc = await this.getOwnedDocument(ctx.scope, documentId);
     if (doc.status === DocumentStatus.REJEITADO) {
       throw BadRequest("Documento já está rejeitado");
     }
@@ -356,6 +373,7 @@ export class DocumentService {
 
     // Notifica a empreiteira sobre a reprovação (fire-and-forget)
     void notifyRejection(updated).catch(() => undefined);
+    cache.deletePrefix(complianceCachePrefix(ctx.scope.companyId));
 
     return updated;
   }
@@ -475,6 +493,7 @@ export class DocumentService {
       });
     }
 
+    cache.deletePrefix(complianceCachePrefix(companyId));
     return created;
   }
 }
