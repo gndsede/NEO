@@ -55,7 +55,10 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          # Mesma major do ambiente de desenvolvimento. Com a 20, o npm 10
+          # resolve a árvore de outro jeito e `npm ci` recusa o lock, que foi
+          # gerado pelo npm 11.
+          node-version: 24
           cache: npm
           cache-dependency-path: backend/package-lock.json
 
